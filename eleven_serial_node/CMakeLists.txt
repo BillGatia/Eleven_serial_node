@@ -35,6 +35,11 @@ add_executable(serial_visual_link src/serial_visual_link.cpp)
 ament_target_dependencies(serial_visual_link rclcpp rcl_interfaces std_msgs)
 target_link_libraries(serial_visual_link eleven_serial_node nlohmann_json::nlohmann_json)
 
+# 双颜色视觉合并帧：14 个 float32，按可配置频率发送
+add_executable(serial_visual_link_02 src/serial_visual_link_02.cpp)
+ament_target_dependencies(serial_visual_link_02 rclcpp rcl_interfaces std_msgs)
+target_link_libraries(serial_visual_link_02 eleven_serial_node nlohmann_json::nlohmann_json)
+
 # FASTLIO2 里程计转串口：三个 float32（x 米、y 米、yaw 度）
 add_executable(serial_lidar_link src/serial_lidar_link.cpp)
 ament_target_dependencies(serial_lidar_link rclcpp rcl_interfaces nav_msgs tf2)
@@ -42,7 +47,7 @@ target_link_libraries(serial_lidar_link eleven_serial_node)
 
 install(DIRECTORY include/
   DESTINATION include)
-install(TARGETS serial_link_test serial_visual_link serial_lidar_link
+install(TARGETS serial_link_test serial_visual_link serial_visual_link_02 serial_lidar_link
   DESTINATION lib/${PROJECT_NAME})
 install(TARGETS eleven_serial_node
   EXPORT eleven_serial_node_targets)
