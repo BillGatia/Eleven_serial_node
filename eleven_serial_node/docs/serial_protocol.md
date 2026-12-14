@@ -77,6 +77,52 @@ MCU 侧实现必须与此完全一致，否则会表现为“帧能收到但全�
 
 库不解释 ID，只原样收发。
 
+### 雷达节点 `serial_lidar_link`
+
+直接订阅 FASTLIO2 的 `/fastlio2/lio_odom`（`nav_msgs/msg/Odometry`），
+每收到一条有效位姿就发送一帧，**ID=`0x01`、LEN=`12`**，完整帧总长 20 字节。
+载荷为三个小端 IEEE-754 float32，接收端按以下顺序读取：
+
+| DATA 偏移 | float 索引 | 字段 | 含义 |
+|---|---|---|---|
+| 0 | 0 | x | `pose.pose.position.x`，米 |
+| 4 | 1 | y | `pose.pose.position.y`，米 |
+| 8 | 2 | yaw | 姿态四元数转换得到的偏航角，度，约 −180～180 |
+
+接收端先检查 ID 和 LEN，再用 `as_float(0)`、`as_float(1)`、`as_float(2)` 读取。
+例如 x=1.25 m、y=-0.5 m、yaw=90° 时，载荷为 `[1.25f, -0.5f, 90.0f]`。
+不包含 z、有效标志、时间戳或序号，也不再使用旧协议的 int16 毫米格式。
+
+节点先检查并归一化四元数，再使用 `tf2::Matrix3x3::getRPY()` 提取 yaw，将弧度转为度。
+保留前端发布的坐标系、坐标正负号及已施加的输出变换；不做低通滤波、安装偏移补偿、
+坐标轴交换、初始归零或额外位姿校正。
+x/y、四元数或 yaw 非有限、四元数模长为零或非有限、输出超出 float32 范围时，
+跳过该条消息并限频告警，不发送占位零值。
+
+订阅使用深度 10、RELIABLE、VOLATILE。每条有效消息只入队一次，不定时重发；
+上游停止发布后不再发送。底层仍使用现有有界队列与自动重连，入队成功不等于已写到线路上，
+拥塞可能丢弃最旧帧，断线期间的数据不补发。本节点不处理下位机业务指令。
+
+```bash
+ros2 run eleven_serial_node serial_lidar_link \
+  --ros-args -p port:=/dev/ttyUSB0 -p baud:=115200
+```
+
+节点名为 `/serial_lidar_link`。只读启动参数 `port` 默认 `/dev/ttyUSB0`，不能为空；
+`baud` 默认 `115200`，须为正整数且不超过平台 int 上限。
+要求小端平台及 4 字节 IEEE-754 float，不满足时拒绝启动。
+启动日志打印解析后的订阅话题、串口和载荷单位，逐帧入队日志仅在 DEBUG 级别输出。
+按 Ctrl+C 退出并释放串口线程。若需更换订阅话题，使用标准 ROS remap：
+
+```bash
+ros2 run eleven_serial_node serial_lidar_link \
+  --ros-args -p port:=/dev/ttyUSB0 -r /fastlio2/lio_odom:=/other/odom
+```
+
+雷达与视觉节点应使用独立串口，或在同一串口上分开运行；本版不支持两个节点同时共用同一个串口。
+现有 `serial_link_test` 也使用 ID `0x01`，但其测试载荷为 **20 字节**，
+不是本节点的 12 字节实时位姿；下位机必须按 **ID=`0x01` 且 LEN=`12`** 识别本消息。
+
 ### 视觉节点 `serial_visual_link`
 
 视觉消息使用 `0x1*` ID 范围中的以下三个 ID，与后续雷达消息区分：
@@ -169,7 +215,7 @@ ros2 run eleven_serial_node serial_link_test /dev/ttyACM0 100
 ```
 
 - 参数：`<port> [hz]`，hz 默认 100
-- 帧 ID `0x02`，载荷 20 字节：`x=1.0f, y=2.0f, yaw=30.0f`（固定值）+ `uint32 时间戳(ms)` + `uint32 seq`（每帧 +1）
+- 帧 ID `0x01`，载荷 20 字节：`x=1.0f, y=2.0f, yaw=30.0f`（固定值）+ `uint32 时间戳(ms)` + `uint32 seq`（每帧 +1）；与雷达节点的 12 字节载荷按 LEN 区分
 - 每发一帧打印一行 `[tx]`：`id / len / x / y / yaw / stamp / seq`（表示已入发送队列，不代表已写到线路上）
 - 每收到一帧解析并打印一行 `[rx]`：同样打印 ID、长度和解析出的字段；本测试帧字段对不上时追加 `[MISMATCH]`，其他 ID/长度的帧按十六进制打印 `data`
 - 每秒打印一次 `[stat]`：`tx_sent / tx_dropped / rx / rx_bad / crc_err / resync / rx_drop / open`
@@ -181,6 +227,7 @@ ros2 run eleven_serial_node serial_link_test /dev/ttyACM0 100
 
 - 头文件模式：所有实现都在 `serial_mcu.hpp`，不需要编译 `.so`
 - 依赖：`serial_driver`（ROS2 transport_drivers）、`Threads`
+- `serial_lidar_link` 另需 `rclcpp`、`rcl_interfaces`、`nav_msgs` 和 `tf2`，直接消费里程计，不依赖旧 `r2_serial` 包或视觉发布器。
 - `serial_visual_link` 另需 `rclcpp`、`rcl_interfaces`、`std_msgs` 和 nlohmann JSON；后者在 package.xml 中使用 rosdep 键 `nlohmann-json-dev`，CMake 使用 `find_package(nlohmann_json REQUIRED)` 和目标 `nlohmann_json::nlohmann_json`。
 - ROS2 工作区内：`<depend>serial_driver</depend>` + `find_package(serial_driver REQUIRED)`，并把 `${serial_driver_INCLUDE_DIRS}` 和 `${serial_driver_LIBRARIES}` 加到目标上
 - 复制到其他 ROS2 包：把 `serial_mcu.hpp` 复制到该包 include 目录，同样加上 serial_driver 的 include 和库即可

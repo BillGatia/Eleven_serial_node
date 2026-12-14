@@ -12,6 +12,8 @@
   <depend>rclcpp</depend>
   <depend>rcl_interfaces</depend>
   <depend>std_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>tf2</depend>
   <depend>nlohmann-json-dev</depend>
 
   <export>
