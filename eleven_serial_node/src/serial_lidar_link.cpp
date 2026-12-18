@@ -131,7 +131,7 @@ public:
                                          "Failed to enqueue lidar pose (id=0x01)");
                     return;
                 }
-                RCLCPP_DEBUG(get_logger(), "Queued id=0x01 x=%.9g m y=%.9g m yaw=%.9g deg",
+                RCLCPP_INFO(get_logger(), "TX x=%.9g m y=%.9g m yaw=%.9g deg",
                              static_cast<double>(payload[0]), static_cast<double>(payload[1]),
                              static_cast<double>(payload[2]));
             });

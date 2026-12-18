@@ -163,9 +163,9 @@ private:
                                          topic, static_cast<unsigned>(id));
                     return;
                 }
-                RCLCPP_DEBUG(get_logger(),
-                             "Queued id=0x%02X color=%.0f valid=%.0f value=%.9g",
-                             static_cast<unsigned>(id), static_cast<double>(payload[0]),
+                RCLCPP_INFO(get_logger(),
+                             "TX topic=%s color=%.0f valid=%.0f value=%.9g",
+                             topic, static_cast<double>(payload[0]),
                              static_cast<double>(payload[1]), static_cast<double>(payload[2]));
             });
     }

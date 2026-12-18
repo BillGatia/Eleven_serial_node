@@ -241,12 +241,14 @@ private:
                                  "Failed to enqueue combined visual frame id=0x13");
             return;
         }
-        RCLCPP_DEBUG(get_logger(),
-                     "Queued id=0x13 BLUE valid=[%.0f,%.0f,%.0f] value=[%.9g,%.9g,%.9g] "
-                     "RED valid=[%.0f,%.0f,%.0f] value=[%.9g,%.9g,%.9g]",
+        RCLCPP_INFO(get_logger(),
+                     "TX BLUE color=%.0f valid(area,angle,center_y)=[%.0f,%.0f,%.0f] value(area,angle,center_y)=[%.9g,%.9g,%.9g] "
+                     "RED color=%.0f valid(area,angle,center_y)=[%.0f,%.0f,%.0f] value(area,angle,center_y)=[%.9g,%.9g,%.9g]",
+                     static_cast<double>(payload[0]),
                      static_cast<double>(payload[1]), static_cast<double>(payload[2]),
                      static_cast<double>(payload[3]), static_cast<double>(payload[4]),
                      static_cast<double>(payload[5]), static_cast<double>(payload[6]),
+                     static_cast<double>(payload[7]),
                      static_cast<double>(payload[8]), static_cast<double>(payload[9]),
                      static_cast<double>(payload[10]), static_cast<double>(payload[11]),
                      static_cast<double>(payload[12]), static_cast<double>(payload[13]));
