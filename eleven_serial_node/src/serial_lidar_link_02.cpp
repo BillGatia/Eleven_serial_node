@@ -20,17 +20,23 @@
 namespace
 {
 
-// 安装参数：机器人中心到 LIO 定位参考点的偏移，单位米。
-// 机器人前方为 +X，左方为 +Y。实测后修改下面两个数值。
-constexpr double kForwardOffsetM = -0.25;  // a，前方 0.20 m。
-constexpr double kLeftOffsetM = 0.25;    // b，右方 0.10 m。
-// 倒置且 Y 取反时，默认 yaw 同步取反；实测后可改为 +1.0。
-// 默认定位参考系 X 正方向朝机器人前方，采用纯二维运动模型。
-constexpr double kYawSign = 1.0;
+// 零航向时，从底盘中心指向 LIO 定位参考点的偏移，按串口 X/Y 轴表示，单位米。
+// 若从零航向原地转 180° 标定，先将两项设为 0，再填入 -ΔTX_X/2、-ΔTX_Y/2。
+//constexpr double kForwardOffsetM = 0.254;  // 串口 X 轴上的偏移。
+//constexpr double kLeftOffsetM = -0.297;      // 串口 Y 轴上的偏移。
+constexpr double kForwardOffsetM = 0.25;  // 串口 X 轴上的偏移。
+constexpr double kLeftOffsetM = -0.25;      // 串口 Y 轴上的偏移。
+double MY_OFFSET_X = 0.00;
+double MY_OFFSET_Y = 0.00;
+// 串口位置保持 X 不变、Y 取反。镜像改变位置平面内的旋转正方向。
+constexpr double kPositionYSign = 1.0;
+// 下位机的航向正方向单独定义，保持已实测正确的发送约定。
+constexpr double kTxYawSign = 1.0;
 
 constexpr uint8_t kPoseId = 0x01;
 constexpr uint8_t kPayloadFloatCount = 3;
-constexpr char kOdomTopic[] = "/fastlio2/lio_odom";
+constexpr char kOdomTopic[] = "/localizer/corrected_odom";
+//constexpr char kOdomTopic[] = "/fastlio2/lio_odom";
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kRadiansToDegrees = 180.0 / kPi;
 using PosePayload = std::array<float, kPayloadFloatCount>;
@@ -38,7 +44,7 @@ using PosePayload = std::array<float, kPayloadFloatCount>;
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559,
               "The serial protocol requires IEEE-754 float32");
 static_assert(sizeof(PosePayload) == 12, "Pose payload must be 12 bytes");
-static_assert(kYawSign == -1.0 || kYawSign == 1.0, "Yaw sign must be -1 or +1");
+static_assert(kTxYawSign == -1.0 || kTxYawSign == 1.0, "TX yaw sign must be -1 or +1");
 
 void check_byte_order()
 {
@@ -90,18 +96,24 @@ PosePayload decode_pose(const nav_msgs::msg::Odometry& message)
     double pitch = 0.0;
     double raw_yaw = 0.0;
     tf2::Matrix3x3(rotation).getRPY(roll, pitch, raw_yaw);
-    const double yaw = kYawSign * raw_yaw;
-    const double sin_yaw = std::sin(yaw);
-    const double one_minus_cos_yaw = 1.0 - std::cos(yaw);
+    // 在串口 X/Y 平面内旋转安装偏移：镜像 Y 后，R(yaw) 变成 R(-yaw)。
+    const double compensation_yaw = kPositionYSign * raw_yaw;
+    const double sin_yaw = std::sin(compensation_yaw);
+    const double one_minus_cos_yaw = 1.0 - std::cos(compensation_yaw);
+    const double one_plus_cos_yaw = 1.0 + std::cos(compensation_yaw);
 
-    // p_center = (raw_x, -raw_y) + offset - R(yaw) * offset。
+    // p_center = (raw_x, -raw_y) + offset - R(compensation_yaw) * offset。
     // offset 为零航向下的安装几何基准，LIO 的 x/y/yaw 全零时输出自然全零。
     // 每帧独立计算，手动置零后的第一帧直接使用同一公式。
-    const double x = pose.position.x + kForwardOffsetM * one_minus_cos_yaw +
-                     kLeftOffsetM * sin_yaw;
-    const double y = -pose.position.y + kLeftOffsetM * one_minus_cos_yaw -
-                     kForwardOffsetM * sin_yaw;
-    const double yaw_deg = std::remainder(yaw, 2.0 * kPi) * kRadiansToDegrees;
+    double x = pose.position.x  + kForwardOffsetM * one_minus_cos_yaw + kLeftOffsetM * sin_yaw;
+    double y = kPositionYSign * pose.position.y + kLeftOffsetM * one_minus_cos_yaw - kForwardOffsetM * sin_yaw;
+    const double yaw_deg = std::remainder(kTxYawSign * raw_yaw, 2.0 * kPi) * kRadiansToDegrees;
+    //暴力补偿
+    if(yaw_deg < -10)
+    {
+        x += MY_OFFSET_X;
+        y += MY_OFFSET_Y;
+    }
     // float32 舍入也可能把接近 +180 的角度变成 +180，统一映射到 -180。
     float encoded_yaw = checked_float(yaw_deg);
     if (encoded_yaw >= 180.0f)
@@ -165,16 +177,16 @@ public:
                                          "Failed to enqueue chassis pose (id=0x01)");
                     return;
                 }
-                RCLCPP_INFO(get_logger(), "TX x=%.3f m y=%.3f m yaw=%.3f deg",
+                RCLCPP_INFO(get_logger(), "TX x=%.2f m y=%.2f m yaw=%.2f deg",
                              static_cast<double>(payload[0]), static_cast<double>(payload[1]),
                              static_cast<double>(payload[2]));
             });
         RCLCPP_INFO(get_logger(),
                     "Chassis serial link: topic=%s port=%s baud=%lld; "
                     "id=0x01 payload=[x(m), y(m), yaw(deg)] (3 float32, 12 bytes); "
-                    "forward_offset=%.6g m left_offset=%.6g m yaw_sign=%.0f",
+                    "forward_offset=%.6g m left_offset=%.6g m tx_yaw_sign=%.0f compensation_yaw_sign=%.0f",
                     subscription_->get_topic_name(), port.c_str(), static_cast<long long>(baud),
-                    kForwardOffsetM, kLeftOffsetM, kYawSign);
+                    kForwardOffsetM, kLeftOffsetM, kTxYawSign, kPositionYSign);
     }
 
 private:
